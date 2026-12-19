@@ -461,6 +461,7 @@ export class World {
     this.flies.uniforms.uPR.value = pr;
     this.mist.uniforms.uPR.value = pr;
     this.mist.uniforms.uH.value = h;
+    this.coso?.setPixelRatio(pr);
   };
 
   private tmpA = new THREE.Vector3(); private tmpB = new THREE.Vector3(); private look = new THREE.Vector3(); private lookC = new THREE.Vector3(0, 0, -50);
@@ -469,7 +470,7 @@ export class World {
   private cosoStops(port: boolean): [number, number, number, number, number][] {
     return port
       ? [[0, 15, 0, 4.4, 0.72], [0.1, 16, 0, 4.8, 0.7], [0.2, 17, 0, 5.0, 0.68], [0.45, 17, 0, 5.0, 0.68], [0.62, 18, 0, 5.4, 0.6], [0.8, 17, 0, 5.0, 0.7], [0.9, 16, 0, 5.2, 0.72], [1, 16, 0, 5.2, 0.75]]
-      : [[0, 14, 4.6, 0.7, 1.15], [0.1, 18, 8.6, 3.2, 0.85], [0.2, 16, 6.4, 2.8, 0.9], [0.45, 16, 6.4, 2.8, 0.9], [0.62, 19, 7.6, 3.9, 0.75], [0.8, 16, 6.0, 1.8, 1.0], [0.9, 18, 7.6, 4.5, 0.78], [1, 18, 7.6, 4.5, 0.8]];
+      : [[0, 14, 4.6, 0.7, 1.15], [0.1, 18, 7.4, 2.4, 0.85], [0.2, 16, 6.4, 2.8, 0.9], [0.45, 16, 6.4, 2.8, 0.9], [0.62, 19, 7.6, 3.9, 0.75], [0.8, 16, 6.0, 1.8, 1.0], [0.9, 16, 5.8, -2.7, 0.8], [1, 16, 5.8, -2.7, 0.8]];
   }
   private placeCoso(t: number, time: number, k: number) {
     const stops = this.cosoStops(this.camera.aspect < 0.8);
@@ -477,7 +478,10 @@ export class World {
     const a = stops[i], b = stops[i + 1], f = smooth(a[0], b[0], t);
     const Dd = lerp(a[1], b[1], f), R = lerp(a[2], b[2], f), U = lerp(a[3], b[3], f), S = lerp(a[4], b[4], f);
     // step aside for the five pillars and the case files
-    const hide = smooth(0.39, 0.44, t) * (1 - smooth(0.585, 0.62, t));
+    const port = this.camera.aspect < 0.8;
+    // on phones the text fills the screen, so the cube only appears at the opening and the finale
+    const hide = port ? smooth(0.05, 0.1, t) * (1 - smooth(0.84, 0.9, t)) : smooth(0.39, 0.44, t) * (1 - smooth(0.585, 0.62, t));
+    this.coso.labelsOn = !port;
     this.cosoVis = lerp(this.cosoVis, 1 - hide, k * 0.5);
     const cam = this.camera;
     const fwd = this.tmpA.set(0, 0, -1).applyQuaternion(cam.quaternion);
