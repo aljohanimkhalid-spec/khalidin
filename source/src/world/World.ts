@@ -4,7 +4,9 @@
    Five monuments in a clearing stand for the five pillars of Khalid's expertise. */
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { fbm, rng, simplex } from "./noise";
+import { CosoCube } from "./Coso";
 
 const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const smooth = (a: number, b: number, v: number) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -39,6 +41,10 @@ export class World {
   private mist!: THREE.ShaderMaterial;
   private pillars: { root: THREE.Group; mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial; edge: THREE.LineSegments; hue: THREE.Color; base: THREE.Vector3; glow: number; lift: number }[] = [];
   private pillarLight = new THREE.PointLight(0xffffff, 0, 26, 1.6);
+  coso!: CosoCube;
+  private cosoVis = 0;
+  private cosoPos = new THREE.Vector3();
+  private cosoInit = false;
   private clearing = new THREE.Vector3();
   private ray = new THREE.Raycaster();
   private ndc = new THREE.Vector2(9, 9);
@@ -92,6 +98,14 @@ export class World {
     this.buildPillars(opts.pillars);
     this.buildFlies();
     this.buildMist();
+
+    // the glass COSO cube that assembles as the visitor scrolls
+    const pm = new THREE.PMREMGenerator(this.renderer);
+    const env = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+    pm.dispose();
+    this.coso = new CosoCube(env);
+    this.scene.add(this.coso.group);
+    (document.fonts?.ready ?? Promise.resolve()).then(() => this.coso.buildLabels());
 
     addEventListener("resize", this.resize);
     addEventListener("pointermove", this.onMove, { passive: true });
@@ -451,10 +465,42 @@ export class World {
 
   private tmpA = new THREE.Vector3(); private tmpB = new THREE.Vector3(); private look = new THREE.Vector3(); private lookC = new THREE.Vector3(0, 0, -50);
 
+  /* where the cube hovers in each section: distance ahead, right, up, scale */
+  private cosoStops(port: boolean): [number, number, number, number, number][] {
+    return port
+      ? [[0, 15, 0, 4.4, 0.72], [0.1, 16, 0, 4.8, 0.7], [0.2, 17, 0, 5.0, 0.68], [0.45, 17, 0, 5.0, 0.68], [0.62, 18, 0, 5.4, 0.6], [0.8, 17, 0, 5.0, 0.7], [0.9, 16, 0, 5.2, 0.72], [1, 16, 0, 5.2, 0.75]]
+      : [[0, 14, 4.6, 0.7, 1.15], [0.1, 18, 8.6, 3.2, 0.85], [0.2, 16, 6.4, 2.8, 0.9], [0.45, 16, 6.4, 2.8, 0.9], [0.62, 19, 7.6, 3.9, 0.75], [0.8, 16, 6.0, 1.8, 1.0], [0.9, 18, 7.6, 4.5, 0.78], [1, 18, 7.6, 4.5, 0.8]];
+  }
+  private placeCoso(t: number, time: number, k: number) {
+    const stops = this.cosoStops(this.camera.aspect < 0.8);
+    let i = 0; while (i < stops.length - 2 && t > stops[i + 1][0]) i++;
+    const a = stops[i], b = stops[i + 1], f = smooth(a[0], b[0], t);
+    const Dd = lerp(a[1], b[1], f), R = lerp(a[2], b[2], f), U = lerp(a[3], b[3], f), S = lerp(a[4], b[4], f);
+    // step aside for the five pillars and the case files
+    const hide = smooth(0.39, 0.44, t) * (1 - smooth(0.585, 0.62, t));
+    this.cosoVis = lerp(this.cosoVis, 1 - hide, k * 0.5);
+    const cam = this.camera;
+    const fwd = this.tmpA.set(0, 0, -1).applyQuaternion(cam.quaternion);
+    const right = this.tmpB.set(1, 0, 0).applyQuaternion(cam.quaternion);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
+    const target = cam.position.clone().addScaledVector(fwd, Dd).addScaledVector(right, R).addScaledVector(up, U + (1 - this.cosoVis) * 6);
+    this.cosoPos.copy(target); // locked to the (already smoothed) camera, so it never drifts into view
+    const g = this.coso.group;
+    g.position.copy(this.cosoPos);
+    g.position.y += this.reduce ? 0 : Math.sin(time * 0.6) * 0.12;
+    g.up.copy(up);
+    g.lookAt(cam.position); // front face turns toward the viewer wherever the cube sits on screen
+    g.scale.setScalar(Math.max(0.001, S * this.cosoVis));
+    g.visible = this.cosoVis > 0.02;
+    const sway = this.reduce ? 0 : Math.sin(time * 0.22) * 0.2;
+    this.coso.inner.rotation.set(0.42 + this.myc * 0.08, -0.62 + sway + this.mxc * 0.18, 0, "XYZ");
+    this.coso.update(t, time, this.satc, this.reduce);
+  }
+
   private loop = (now?: number) => {
     this.raf = requestAnimationFrame(this.loop);
-    this.clock.update(now);
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+    this.clock.update(now ?? performance.now());
+    const dt = clamp(this.clock.getDelta(), 0, 0.05);
     const time = this.clock.getElapsed();
     const k = 1 - Math.pow(0.02, dt);
 
@@ -494,6 +540,7 @@ export class World {
     this.lookC.lerp(this.look, k * 0.8);
     this.camera.lookAt(this.lookC);
     this.skyMesh.position.copy(this.camera.position);
+    this.placeCoso(t, time, k);
 
     // colour returns and the fog lifts as controls take hold
     const life = this.satc;
